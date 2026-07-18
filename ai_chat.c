@@ -3,6 +3,7 @@
  *
  * Подключает плагин в боковую панель Geany.
  * Позволяет общаться с моделями Ollama (а также OpenAI-совместимыми) через чат.
+ * Сохраняет историю беседы и запоминает последнюю выбранную модель.
  *
  * Зависимости:
  *   - libgeany (Geany Plugin API, >= 247)
@@ -18,6 +19,7 @@
 #include <gtk/gtk.h>
 #include <curl/curl.h>
 #include <string.h>
+#include <unistd.h>
 #include <json-glib/json-glib.h>
 
 #include "ai_settings.h"
@@ -109,6 +111,137 @@ static GList* history_dup(void) {
 /* Освобождает скопированный список сообщений */
 static void history_copy_free(GList *msgs) {
     g_list_free_full(msgs, chat_message_free);
+}
+
+/* -----------------------------------------------------------
+ *  Сохранение / загрузка истории из JSON-файла
+ * ----------------------------------------------------------- */
+static gchar* history_file_path(void) {
+    const gchar *dir = ai_settings_get_config_dir();
+    if (!dir) return NULL;
+    return g_build_filename(dir, "history.json", NULL);
+}
+
+/* Сохраняет chat_history в JSON-файл */
+static void history_save(void) {
+    gchar *path = history_file_path();
+    if (!path) return;
+
+    // Создаём директорию, если её нет
+    gchar *dir = g_path_get_dirname(path);
+    g_mkdir_with_parents(dir, 0755);
+    g_free(dir);
+
+    JsonBuilder *builder = json_builder_new();
+    json_builder_begin_array(builder);
+
+    for (GList *iter = chat_history; iter; iter = iter->next) {
+        ChatMessage *msg = (ChatMessage*)iter->data;
+        json_builder_begin_object(builder);
+        json_builder_set_member_name(builder, "role");
+        json_builder_add_string_value(builder, msg->role);
+        json_builder_set_member_name(builder, "content");
+        json_builder_add_string_value(builder, msg->content);
+        json_builder_end_object(builder);
+    }
+
+    json_builder_end_array(builder);
+
+    JsonNode *root = json_builder_get_root(builder);
+    gchar *json_str = json_to_string(root, TRUE); /* pretty print */
+    json_node_free(root);
+    g_object_unref(builder);
+
+    g_file_set_contents(path, json_str, -1, NULL);
+    g_free(json_str);
+    g_free(path);
+}
+
+/* Загружает историю из JSON-файла, возвращает GList of ChatMessage* или NULL */
+static GList* history_load(void) {
+    gchar *path = history_file_path();
+    if (!path) return NULL;
+
+    gchar *content = NULL;
+    if (!g_file_get_contents(path, &content, NULL, NULL)) {
+        g_free(path);
+        return NULL;
+    }
+    g_free(path);
+
+    GList *loaded = NULL;
+    JsonParser *parser = json_parser_new();
+    GError *error = NULL;
+
+    if (!json_parser_load_from_data(parser, content, -1, &error)) {
+        g_warning("AI Chat: failed to parse history: %s", error->message);
+        g_error_free(error);
+        g_object_unref(parser);
+        g_free(content);
+        return NULL;
+    }
+    g_free(content);
+
+    JsonNode *root = json_parser_get_root(parser);
+    if (!root || !JSON_NODE_HOLDS_ARRAY(root)) {
+        g_object_unref(parser);
+        return NULL;
+    }
+
+    JsonArray *arr = json_node_get_array(root);
+    guint len = json_array_get_length(arr);
+    for (guint i = 0; i < len; i++) {
+        JsonNode *elem = json_array_get_element(arr, i);
+        if (!elem || !JSON_NODE_HOLDS_OBJECT(elem)) continue;
+
+        JsonObject *obj = json_node_get_object(elem);
+        JsonNode *role_n = json_object_get_member(obj, "role");
+        JsonNode *content_n = json_object_get_member(obj, "content");
+        if (!role_n || !content_n || !JSON_NODE_HOLDS_VALUE(role_n) || !JSON_NODE_HOLDS_VALUE(content_n))
+            continue;
+
+        ChatMessage *msg = g_new0(ChatMessage, 1);
+        msg->role    = g_strdup(json_node_get_string(role_n));
+        msg->content = g_strdup(json_node_get_string(content_n));
+        loaded = g_list_append(loaded, msg);
+    }
+
+    g_object_unref(parser);
+    return loaded;
+}
+
+/* Удаляет файл истории */
+static void history_delete_file(void) {
+    gchar *path = history_file_path();
+    if (path) {
+        unlink(path);
+        g_free(path);
+    }
+}
+
+/* Отображает загруженную историю в окне чата */
+static void history_display_in_chat(GList *history) {
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(chat_view));
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buffer, &end);
+
+    for (GList *iter = history; iter; iter = iter->next) {
+        ChatMessage *msg = (ChatMessage*)iter->data;
+        gchar *sender;
+        if (g_strcmp0(msg->role, "user") == 0)
+            sender = "Вы";
+        else if (g_strcmp0(msg->role, "assistant") == 0)
+            sender = "AI";
+        else
+            sender = msg->role;
+
+        gchar *formatted = g_strdup_printf("%s: %s\n\n", sender, msg->content);
+        gtk_text_buffer_insert(buffer, &end, formatted, -1);
+        g_free(formatted);
+    }
+
+    GtkTextMark *mark = gtk_text_buffer_get_insert(buffer);
+    gtk_text_view_scroll_to_mark(GTK_TEXT_VIEW(chat_view), mark, 0.0, FALSE, 0.0, 0.0);
 }
 
 /* -----------------------------------------------------------
@@ -340,6 +473,7 @@ static gboolean on_request_complete(gpointer user_data) {
     if (td->success) {
         append_to_chat("AI", td->response_text);
         history_push("assistant", td->response_text);
+        history_save(); /* сохраняем историю */
     } else {
         append_to_chat("Ошибка", td->error_message);
     }
@@ -367,7 +501,7 @@ static gboolean on_request_complete(gpointer user_data) {
 }
 
 /* -----------------------------------------------------------
- *  Обработчик кнопки "Отправить" / Ctrl+Enter
+ *  Обработчик кнопки "Отправить" / Enter
  * ----------------------------------------------------------- */
 static void on_send_clicked(GtkWidget *widget, gpointer data) {
     (void)widget;
@@ -379,7 +513,6 @@ static void on_send_clicked(GtkWidget *widget, gpointer data) {
         return;
     }
 
-    // Убираем лишние пробелы в начале/конце
     g_strstrip(text);
     if (strlen(text) == 0) {
         g_free(text);
@@ -395,9 +528,10 @@ static void on_send_clicked(GtkWidget *widget, gpointer data) {
 
     append_to_chat("Вы", text);
     history_push("user", text);
+    history_save(); /* сохраняем после каждого сообщения */
     clear_entry();
 
-    // Блокируем UI на время запроса
+    // Блокируем UI
     gtk_widget_set_sensitive(send_btn, FALSE);
     gtk_widget_set_sensitive(chat_entry, FALSE);
     gtk_widget_set_sensitive(context_btn, FALSE);
@@ -417,25 +551,21 @@ static void on_send_clicked(GtkWidget *widget, gpointer data) {
 }
 
 /* -----------------------------------------------------------
- *  Обработчик клавиш в поле ввода:
- *  Enter → отправка (без Shift), Shift+Enter → новая строка
+ *  Обработчик клавиш в поле ввода
  * ----------------------------------------------------------- */
 static gboolean on_entry_key_press(GtkWidget *widget, GdkEventKey *event, gpointer data) {
     (void)widget;
     (void)data;
 
-    // Ctrl+Enter или просто Enter (без Shift) — отправка
     if (event->keyval == GDK_KEY_Return || event->keyval == GDK_KEY_KP_Enter) {
-        // Если зажат Shift — вставляем новую строку (стандартное поведение)
         if (event->state & GDK_SHIFT_MASK)
-            return FALSE; // пусть GtkTextView обработает как обычно
+            return FALSE;
 
-        // Иначе — отправляем
         on_send_clicked(NULL, NULL);
-        return TRUE; // не передаём дальше (не вставляем \n)
+        return TRUE;
     }
 
-    return FALSE; // остальные клавиши — как обычно
+    return FALSE;
 }
 
 /* -----------------------------------------------------------
@@ -473,7 +603,6 @@ static void on_context_clicked(GtkWidget *widget, gpointer data) {
         sel);
     g_free(sel);
 
-    // Вставляем в поле ввода (заменяем текущее содержимое)
     GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(chat_entry));
     gtk_text_buffer_set_text(buf, context, -1);
     g_free(context);
@@ -492,6 +621,8 @@ static void on_clear_clicked(GtkWidget *widget, gpointer data) {
     gtk_text_buffer_set_text(buffer, "", -1);
     g_list_free_full(chat_history, chat_message_free);
     chat_history = NULL;
+
+    history_delete_file(); // удаляем сохранённую историю
 }
 
 /* -----------------------------------------------------------
@@ -534,6 +665,19 @@ static void on_settings_changed(gpointer user_data) {
 }
 
 /* -----------------------------------------------------------
+ *  Обработчик смены модели в комбобоксе
+ *  Сохраняет выбор в настройки
+ * ----------------------------------------------------------- */
+static void on_model_combo_changed(GtkComboBox *combo, gpointer data) {
+    (void)data;
+    gchar *model = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(combo));
+    if (model) {
+        ai_settings_set_last_model(model);
+        g_free(model);
+    }
+}
+
+/* -----------------------------------------------------------
  *  Инициализация плагина (вызывается Geany)
  * ----------------------------------------------------------- */
 static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
@@ -558,12 +702,23 @@ static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
 
     model_combo = gtk_combo_box_text_new();
     GList *models = ai_settings_get_models();
-    for (GList *iter = models; iter; iter = iter->next) {
+
+    // Определяем, какую модель выбрать
+    const gchar *last = ai_settings_get_last_model();
+    gint active_idx = 0;
+    gint idx = 0;
+
+    for (GList *iter = models; iter; iter = iter->next, idx++) {
         ModelInfo *info = (ModelInfo*)iter->data;
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(model_combo), info->name);
+        if (last && g_strcmp0(info->name, last) == 0)
+            active_idx = idx;
     }
     if (models)
-        gtk_combo_box_set_active(GTK_COMBO_BOX(model_combo), 0);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(model_combo), active_idx);
+
+    // Сигнал на изменение модели — сохраняем выбор
+    g_signal_connect(model_combo, "changed", G_CALLBACK(on_model_combo_changed), NULL);
 
     gtk_box_pack_start(GTK_BOX(top_hbox), model_combo, TRUE, TRUE, 2);
 
@@ -594,16 +749,22 @@ static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
     gtk_container_add(GTK_CONTAINER(scroll), chat_view);
     gtk_box_pack_start(GTK_BOX(main_vbox), scroll, TRUE, TRUE, 2);
 
+    /* ---- Загружаем и отображаем сохранённую историю ---- */
+    GList *saved = history_load();
+    if (saved) {
+        chat_history = saved;
+        history_display_in_chat(chat_history);
+    }
+
     /* ---- Нижняя панель: поле ввода слева, кнопки справа вертикально ---- */
     GtkWidget *bottom_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
     gtk_box_pack_start(GTK_BOX(main_vbox), bottom_hbox, FALSE, FALSE, 2);
 
-    // ScrolledWindow для многострочного поля ввода
     GtkWidget *entry_scroll = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(entry_scroll),
                                    GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
     gtk_widget_set_hexpand(entry_scroll, TRUE);
-    gtk_widget_set_size_request(entry_scroll, -1, 80); /* высота ~4 строки */
+    gtk_widget_set_size_request(entry_scroll, -1, 80);
 
     chat_entry = gtk_text_view_new();
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(chat_entry), GTK_WRAP_WORD_CHAR);
@@ -618,10 +779,9 @@ static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
 
     // Вертикальный контейнер для кнопок справа
     GtkWidget *button_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
-    gtk_widget_set_valign(button_vbox, GTK_ALIGN_END); /* прижимаем к низу */
+    gtk_widget_set_valign(button_vbox, GTK_ALIGN_END);
     gtk_box_pack_start(GTK_BOX(bottom_hbox), button_vbox, FALSE, FALSE, 2);
 
-    /* Кнопка "Отправить" (иконка) */
     send_btn = gtk_button_new_from_icon_name("mail-send", GTK_ICON_SIZE_BUTTON);
     gtk_button_set_relief(GTK_BUTTON(send_btn), GTK_RELIEF_NONE);
     gtk_widget_set_tooltip_text(send_btn, "Отправить (Enter)");
@@ -629,7 +789,6 @@ static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
                           FALSE, G_CALLBACK(on_send_clicked), NULL);
     gtk_box_pack_start(GTK_BOX(button_vbox), send_btn, FALSE, FALSE, 2);
 
-    /* Кнопка "Контекст" (иконка) */
     context_btn = gtk_button_new_from_icon_name("insert-text", GTK_ICON_SIZE_BUTTON);
     gtk_button_set_relief(GTK_BUTTON(context_btn), GTK_RELIEF_NONE);
     gtk_widget_set_tooltip_text(context_btn,
@@ -654,10 +813,13 @@ static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
 
     ai_settings_set_changed_callback(on_settings_changed, NULL);
 
-    append_to_chat("Система",
-        "Плагин AI Chat загружен. Выберите модель, "
-        "настройте URL в 'Настройки' и отправляйте сообщения.\n"
-        "Enter — отправить, Shift+Enter — новая строка.");
+    // Если история загружена — не показываем приветствие
+    if (!saved) {
+        append_to_chat("Система",
+            "Плагин AI Chat загружен. Выберите модель, "
+            "настройте URL в 'Настройки' и отправляйте сообщения.\n"
+            "Enter — отправить, Shift+Enter — новая строка.");
+    }
 
     return TRUE;
 }
@@ -691,7 +853,7 @@ G_MODULE_EXPORT
 void geany_load_module(GeanyPlugin *plugin) {
     plugin->info->name        = "AI Chat Assistant";
     plugin->info->description = "Chat panel for local AI models (Ollama)";
-    plugin->info->version     = "2.0";
+    plugin->info->version     = "2.1";
     plugin->info->author      = "Windik";
 
     plugin->funcs->init    = ai_chat_init;

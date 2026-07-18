@@ -5,6 +5,8 @@ AISettings *ai_settings = NULL;
 static GeanyPlugin *settings_plugin = NULL;
 static SettingsChangedCallback settings_changed_callback = NULL;
 static gpointer settings_changed_user_data = NULL;
+static gchar *config_dir = NULL;
+static gchar *last_model = NULL;
 
 /* ------- вспомогательные функции ------- */
 
@@ -81,6 +83,10 @@ void ai_settings_init(GeanyPlugin *plugin) {
 
         g_strfreev(names);
         g_strfreev(urls);
+
+        // Загружаем последнюю модель
+        g_free(last_model);
+        last_model = g_key_file_get_string(config, "settings", "last_model", NULL);
     }
 
     // Модели по умолчанию, если конфиг пуст
@@ -101,12 +107,47 @@ void ai_settings_init(GeanyPlugin *plugin) {
     g_free(config_file);
 }
 
+const gchar* ai_settings_get_config_dir(void) {
+    if (!config_dir && settings_plugin) {
+        config_dir = g_build_filename(
+            settings_plugin->geany_data->app->configdir,
+            "plugins", "ai_chat", NULL);
+    }
+    return config_dir;
+}
+
+void ai_settings_set_last_model(const gchar *name) {
+    g_free(last_model);
+    last_model = g_strdup(name);
+    // Сразу сохраняем — чтобы не потерять при падении
+    if (settings_plugin) {
+        GKeyFile *config = g_key_file_new();
+        gchar *config_file = g_build_filename(
+            settings_plugin->geany_data->app->configdir,
+            "plugins", "ai_chat", "ai_chat.conf", NULL);
+        g_key_file_set_string(config, "settings", "last_model", last_model ? last_model : "");
+        gchar *data = g_key_file_to_data(config, NULL, NULL);
+        g_file_set_contents(config_file, data, -1, NULL);
+        g_free(data);
+        g_free(config_file);
+        g_key_file_free(config);
+    }
+}
+
+const gchar* ai_settings_get_last_model(void) {
+    return last_model;
+}
+
 void ai_settings_cleanup(void) {
     if (ai_settings) {
         g_list_free_full(ai_settings->models, ai_settings_model_free);
         g_free(ai_settings);
         ai_settings = NULL;
     }
+    g_free(last_model);
+    last_model = NULL;
+    g_free(config_dir);
+    config_dir = NULL;
 }
 
 /* ------- сохранение ------- */

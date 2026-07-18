@@ -55,6 +55,13 @@ GList* ai_settings_get_models(void);
  */
 ModelInfo* ai_settings_find_model(const gchar *name);
 
+// Получить базовую директорию конфигов плагина (~/.config/geany/plugins/ai_chat/)
+const gchar* ai_settings_get_config_dir(void);
+
+// Последняя выбранная модель
+void ai_settings_set_last_model(const gchar *name);
+const gchar* ai_settings_get_last_model(void);
+
 // Callback для уведомления об изменении настроек
 typedef void (*SettingsChangedCallback)(gpointer user_data);
 void ai_settings_set_changed_callback(SettingsChangedCallback callback, gpointer user_data);
