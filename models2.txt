@@ -1,0 +1,21 @@
+{
+  "models": [
+    {
+      "name": "deepseek-coder:6.7b",
+      "model": "deepseek-coder:6.7b",
+      "modified_at": "2026-04-22T14:01:43.484792395Z",
+      "size": 3827834503,
+      "digest": "ce298d984115b93bb1b191b47fee6b39e4e9fbd5f18e651c02f9fa74e0edcd13",
+      "details": {
+        "parent_model": "",
+        "format": "gguf",
+        "family": "llama",
+        "families": [
+          "llama"
+        ],
+        "parameter_size": "7B",
+        "quantization_level": "Q4_0"
+      }
+    }
+  ]
+}
