@@ -1,14 +1,14 @@
-# Не включаем скомпилированные объектные файлы и .so
+# Do not include compiled object files and .so
 *.o
 *.so
 
-# Временные файлы редактора
+# Editor temporary files
 *~
 *.swp
 
-# Мусорные файлы (не часть проекта)
+# Misc files (not part of the project)
 models.txt
 models2.txt
 
-# Директория конфигурации (создаётся при первом запуске)
+# Configuration directory (created on first run)
 ai_chat.conf
