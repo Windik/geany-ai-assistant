@@ -1,6 +1,6 @@
 # Geany AI Assistant
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
 ![Geany Plugin](https://img.shields.io/badge/Geany-Plugin-blue)
 
 A sleek, native AI chat panel for the [Geany](https://www.geany.org/) editor.  
@@ -153,12 +153,12 @@ This works out of the box with:
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under the GNU General Public License v3.0.
 
 ---
 
 ## Credits
 
-- [Windik](https://github.com/Windik) — original author
+- [Windik](https://github.com/Windik) — author
 - [highlight.js](https://highlightjs.org/) — syntax highlighting library
 - Built with the [Geany Plugin API](https://www.geany.org/api/)
