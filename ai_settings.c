@@ -8,7 +8,7 @@ static gpointer settings_changed_user_data = NULL;
 static gchar *config_dir = NULL;
 static gchar *last_model = NULL;
 
-/* ------- вспомогательные функции ------- */
+/* ------- helpers ------- */
 
 void ai_settings_model_free(gpointer data) {
     ModelInfo *info = (ModelInfo*)data;
@@ -58,14 +58,14 @@ void ai_settings_set_changed_callback(SettingsChangedCallback callback, gpointer
     settings_changed_user_data = user_data;
 }
 
-/* ------- инициализация / очистка ------- */
+/* ------- init / cleanup ------- */
 
 void ai_settings_init(GeanyPlugin *plugin) {
     settings_plugin = plugin;
     ai_settings = g_new0(AISettings, 1);
     ai_settings->models = NULL;
 
-    // Загружаем из конфига
+    // Load from config file
     GKeyFile *config = g_key_file_new();
     gchar *config_file = g_build_filename(plugin->geany_data->app->configdir,
                                           "plugins", "ai_chat", "ai_chat.conf", NULL);
@@ -84,21 +84,19 @@ void ai_settings_init(GeanyPlugin *plugin) {
         g_strfreev(names);
         g_strfreev(urls);
 
-        // Загружаем последнюю модель
+        // Load last model
         g_free(last_model);
         last_model = g_key_file_get_string(config, "settings", "last_model", NULL);
     }
 
-    // Модели по умолчанию, если конфиг пуст
+    // Default models if config is empty
     if (!ai_settings->models) {
-        // Порт 11434
         ai_settings_add_model("deepseek-coder:33b",
             "http://192.168.1.51:11434/api/chat");
         ai_settings_add_model("mentor-deepseek-33b:latest",
             "http://192.168.1.51:11434/api/chat");
         ai_settings_add_model("mentor-llama3-70b:latest",
             "http://192.168.1.51:11434/api/chat");
-        // Порт 11435
         ai_settings_add_model("deepseek-coder:6.7b",
             "http://192.168.1.51:11435/api/chat");
     }
@@ -119,7 +117,7 @@ const gchar* ai_settings_get_config_dir(void) {
 void ai_settings_set_last_model(const gchar *name) {
     g_free(last_model);
     last_model = g_strdup(name);
-    // Сразу сохраняем — чтобы не потерять при падении
+    // Save immediately to avoid data loss on crash
     if (settings_plugin) {
         GKeyFile *config = g_key_file_new();
         gchar *config_file = g_build_filename(
@@ -150,7 +148,7 @@ void ai_settings_cleanup(void) {
     config_dir = NULL;
 }
 
-/* ------- сохранение ------- */
+/* ------- save ------- */
 
 static void save_settings(void) {
     if (!ai_settings || !settings_plugin) return;
@@ -180,9 +178,9 @@ static void save_settings(void) {
     g_strfreev(names);
     g_strfreev(urls);
 
-    gchar *config_dir = g_path_get_dirname(config_file);
-    g_mkdir_with_parents(config_dir, 0755);
-    g_free(config_dir);
+    gchar *config_dir_path = g_path_get_dirname(config_file);
+    g_mkdir_with_parents(config_dir_path, 0755);
+    g_free(config_dir_path);
 
     gchar *data = g_key_file_to_data(config, NULL, NULL);
     g_file_set_contents(config_file, data, -1, NULL);
@@ -192,7 +190,7 @@ static void save_settings(void) {
     g_key_file_free(config);
 }
 
-/* ------- диалог настроек ------- */
+/* ------- settings dialog ------- */
 
 enum {
     COL_NAME = 0,
@@ -239,7 +237,7 @@ static void on_dialog_response(GtkDialog *dialog, gint response, gpointer user_d
     if (response == GTK_RESPONSE_OK) {
         DialogData *data = (DialogData*)user_data;
 
-        // Очищаем старый список моделей
+        // Clear old model list
         g_list_free_full(ai_settings->models, ai_settings_model_free);
         ai_settings->models = NULL;
 
@@ -271,11 +269,11 @@ static void on_dialog_response(GtkDialog *dialog, gint response, gpointer user_d
 
 void ai_settings_show_dialog(GtkWidget *parent) {
     GtkWidget *dialog = gtk_dialog_new_with_buttons(
-        "Настройки AI Chat",
+        "AI Chat Settings",
         GTK_WINDOW(parent),
         GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-        "Отмена", GTK_RESPONSE_CANCEL,
-        "Сохранить", GTK_RESPONSE_OK,
+        "_Cancel", GTK_RESPONSE_CANCEL,
+        "_Save", GTK_RESPONSE_OK,
         NULL);
 
     gtk_window_set_default_size(GTK_WINDOW(dialog), 700, 500);
@@ -288,14 +286,14 @@ void ai_settings_show_dialog(GtkWidget *parent) {
     gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
     gtk_container_add(GTK_CONTAINER(content), grid);
 
-    /* ---- Поле для ввода новой модели ---- */
-    GtkWidget *lbl_name = gtk_label_new("Имя модели:");
+    /* ---- New model input fields ---- */
+    GtkWidget *lbl_name = gtk_label_new("Model name:");
     gtk_widget_set_halign(lbl_name, GTK_ALIGN_START);
     gtk_grid_attach(GTK_GRID(grid), lbl_name, 0, 0, 1, 1);
 
     GtkWidget *entry_name = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry_name),
-        "Например: deepseek-coder:33b");
+        "e.g. deepseek-coder:33b");
     gtk_grid_attach(GTK_GRID(grid), entry_name, 1, 0, 1, 1);
 
     GtkWidget *lbl_url = gtk_label_new("URL:");
@@ -307,13 +305,13 @@ void ai_settings_show_dialog(GtkWidget *parent) {
         "http://192.168.1.51:11434/api/chat");
     gtk_grid_attach(GTK_GRID(grid), entry_url, 1, 1, 1, 1);
 
-    GtkWidget *add_btn = gtk_button_new_with_label("Добавить");
+    GtkWidget *add_btn = gtk_button_new_with_label("Add");
     gtk_grid_attach(GTK_GRID(grid), add_btn, 2, 0, 1, 2);
 
-    /* ---- Список моделей ---- */
+    /* ---- Model list ---- */
     GtkListStore *store = gtk_list_store_new(COL_COUNT, G_TYPE_STRING, G_TYPE_STRING);
 
-    // Заполняем из текущих настроек
+    // Populate from current settings
     for (GList *iter = ai_settings->models; iter; iter = iter->next) {
         ModelInfo *info = (ModelInfo*)iter->data;
         GtkTreeIter ti;
@@ -325,17 +323,17 @@ void ai_settings_show_dialog(GtkWidget *parent) {
 
     GtkWidget *tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store));
     gtk_widget_set_vexpand(tree, TRUE);
-    g_object_unref(store); // дерево само держит ссылку
+    g_object_unref(store);
 
-    // Колонка "Имя"
+    // Column "Model"
     GtkCellRenderer *r_text = gtk_cell_renderer_text_new();
     GtkTreeViewColumn *col = gtk_tree_view_column_new_with_attributes(
-        "Модель", r_text, "text", COL_NAME, NULL);
+        "Model", r_text, "text", COL_NAME, NULL);
     gtk_tree_view_column_set_resizable(col, TRUE);
     gtk_tree_view_column_set_min_width(col, 200);
     gtk_tree_view_append_column(GTK_TREE_VIEW(tree), col);
 
-    // Колонка "URL"
+    // Column "URL"
     col = gtk_tree_view_column_new_with_attributes(
         "URL", r_text, "text", COL_URL, NULL);
     gtk_tree_view_column_set_resizable(col, TRUE);
@@ -350,12 +348,12 @@ void ai_settings_show_dialog(GtkWidget *parent) {
     gtk_container_add(GTK_CONTAINER(scroll), tree);
     gtk_grid_attach(GTK_GRID(grid), scroll, 0, 2, 2, 1);
 
-    // Кнопка удаления
-    GtkWidget *rm_btn = gtk_button_new_with_label("Удалить выбранное");
+    // Remove button
+    GtkWidget *rm_btn = gtk_button_new_with_label("Remove selected");
     gtk_grid_attach(GTK_GRID(grid), rm_btn, 2, 2, 1, 1);
     gtk_widget_set_valign(rm_btn, GTK_ALIGN_START);
 
-    // Собираем данные для обработчиков
+    // Assemble dialog data
     DialogData *dd = g_new0(DialogData, 1);
     dd->store      = store;
     dd->name_entry = GTK_ENTRY(entry_name);

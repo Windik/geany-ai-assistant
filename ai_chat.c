@@ -473,16 +473,30 @@ static void append_to_chat(const char *sender, const char *text) {
 }
 
 /* -----------------------------------------------------------
- *  Status
+ *  Status — with dynamic colouring
  * ----------------------------------------------------------- */
 static guint status_timer = 0;
 static gboolean reset_status(gpointer d) {
-    (void)d; gtk_label_set_text(GTK_LABEL(status_label), "Ready"); return G_SOURCE_REMOVE;
+    (void)d;
+    gtk_label_set_text(GTK_LABEL(status_label), "Ready");
+    gtk_widget_set_name(status_label, "ai-status-ready");
+    return G_SOURCE_REMOVE;
 }
 static void set_status(const gchar *msg, guint sec) {
     gtk_label_set_text(GTK_LABEL(status_label), msg);
     if (status_timer) { g_source_remove(status_timer); }
     status_timer = sec ? g_timeout_add_seconds(sec, reset_status, NULL) : 0;
+    /* Pick a colour based on message content */
+    const gchar *name;
+    if (g_str_has_prefix(msg, "⏳"))
+        name = "ai-status-wait";
+    else if (g_str_has_prefix(msg, "✅"))
+        name = "ai-status-ok";
+    else if (g_str_has_prefix(msg, "❌"))
+        name = "ai-status-err";
+    else
+        name = "ai-status-ready";
+    gtk_widget_set_name(status_label, name);
 }
 
 static gchar* get_entry_text(void) {
@@ -581,12 +595,17 @@ static gpointer send_message_thread(gpointer ud) {
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, jbody);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     CURLcode res = curl_easy_perform(curl);
     if (res != CURLE_OK) {
         td->success = FALSE;
-        td->error_message = g_strdup_printf("CURL: %s", curl_easy_strerror(res));
+        if (res == CURLE_OPERATION_TIMEDOUT) {
+            td->error_message = g_strdup("⏳ Timeout reached. The model is taking too long to respond. "
+                "Try increasing the timeout or check if the model is still running.");
+        } else {
+            td->error_message = g_strdup_printf("CURL: %s", curl_easy_strerror(res));
+        }
     } else {
         td->success = TRUE;
         log_raw_response(td->model, buf.body->str);
@@ -816,8 +835,19 @@ static gboolean ai_chat_init(GeanyPlugin *plugin, gpointer pdata) {
 
     status_label = gtk_label_new("Ready");
     gtk_widget_set_halign(status_label, GTK_ALIGN_START);
-    gtk_style_context_add_class(gtk_widget_get_style_context(status_label), "dim-label");
+    gtk_widget_set_name(status_label, "ai-status-ready");
     gtk_box_pack_start(GTK_BOX(main_vbox), status_label, FALSE, FALSE, 0);
+    /* Apply colour CSS for status label */
+    GtkCssProvider *css = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(css,
+        "#ai-status-ready { color: #7ecb8e; font-weight: bold; }\n"
+        "#ai-status-wait  { color: #e6db74; font-weight: bold; }\n"
+        "#ai-status-ok    { color: #a6e22e; font-weight: bold; }\n"
+        "#ai-status-err   { color: #f92672; font-weight: bold; }\n",
+        -1, NULL);
+    gtk_style_context_add_provider(gtk_widget_get_style_context(status_label),
+        GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(css);
 
     GtkWidget *tab_label = gtk_label_new("AI Chat");
     gtk_widget_show_all(main_vbox);

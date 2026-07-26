@@ -5,43 +5,42 @@
 
 /**
  * ModelInfo:
- * @name: отображаемое имя модели (например "deepseek-coder:33b")
- * @url: полный URL эндпоинта API (например "http://192.168.1.51:11434/api/chat")
+ * @name: display name (e.g. "deepseek-coder:33b")
+ * @url: API endpoint URL (e.g. "http://192.168.1.51:11434/api/chat")
  *
- * Каждая модель может иметь свой URL, так как Ollama может быть
- * развёрнута на нескольких портах.
+ * Each model can have its own URL (e.g. when Ollama runs on multiple ports).
  */
 typedef struct {
     gchar *name;
     gchar *url;
 } ModelInfo;
 
-// Глобальные настройки
+// Global settings structure
 typedef struct {
     GList *models; // GList of ModelInfo*
 } AISettings;
 
 extern AISettings *ai_settings;
 
-// Функции для работы с настройками
+// Settings API
 void ai_settings_init(GeanyPlugin *plugin);
 void ai_settings_cleanup(void);
 void ai_settings_show_dialog(GtkWidget *parent);
 
 /**
  * ai_settings_add_model:
- * @name: имя модели
- * @url: URL эндпоинта
+ * @name: model name
+ * @url: endpoint URL
  *
- * Добавляет модель в список.
+ * Append a model to the list.
  */
 void ai_settings_add_model(const gchar *name, const gchar *url);
 
 /**
  * ai_settings_remove_model:
- * @name: имя модели для удаления
+ * @name: model name to remove
  *
- * Удаляет модель по имени. Если есть дубликаты — удаляет первый.
+ * Remove a model by name. Removes the first match if duplicates exist.
  */
 void ai_settings_remove_model(const gchar *name);
 
@@ -49,24 +48,24 @@ GList* ai_settings_get_models(void);
 
 /**
  * ai_settings_find_model:
- * @name: имя модели
+ * @name: model name
  *
- * Ищет модель по имени. Возвращает ModelInfo или NULL.
+ * Find a model by name. Returns ModelInfo or NULL.
  */
 ModelInfo* ai_settings_find_model(const gchar *name);
 
-// Получить базовую директорию конфигов плагина (~/.config/geany/plugins/ai_chat/)
+// Get the plugin config directory (~/.config/geany/plugins/ai_chat/)
 const gchar* ai_settings_get_config_dir(void);
 
-// Последняя выбранная модель
+// Last selected model
 void ai_settings_set_last_model(const gchar *name);
 const gchar* ai_settings_get_last_model(void);
 
-// Callback для уведомления об изменении настроек
+// Settings change notification callback
 typedef void (*SettingsChangedCallback)(gpointer user_data);
 void ai_settings_set_changed_callback(SettingsChangedCallback callback, gpointer user_data);
 
-// Утилита: освобождение ModelInfo
+// Utility: free a ModelInfo struct
 void ai_settings_model_free(gpointer data);
 
 #endif // AI_SETTINGS_H

@@ -1,4 +1,4 @@
-# Do not include compiled object files and .so
+Do not include compiled object files and .so
 *.o
 *.so
 
@@ -12,3 +12,6 @@ models2.txt
 
 # Configuration directory (created on first run)
 ai_chat.conf
+
+# Generated resource bundle (auto-created by gen_resources.py)
+resources.h
